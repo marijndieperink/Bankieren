@@ -1,0 +1,1 @@
+{ "name": "purse", "private": true, "type": "module", "engines": { "node": ">=20" } }
