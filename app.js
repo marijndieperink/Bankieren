@@ -47,7 +47,7 @@ function toast(text, undo) {
   const t = $("#toast"); clearTimeout(toastT); t.innerHTML = `<span>${esc(text)}</span>${undo ? "<button>Undo</button>" : ""}`;
   ($("#sheet").open ? $("#sheet") : document.body).append(t); t.hidden = false;
   if (undo) $("button", t).onclick = () => { t.hidden = true; undo(); };
-  toastT = setTimeout(() => { t.hidden = true; document.body.append(t); }, undo ? 6000 : 3500);
+  toastT = setTimeout(() => { t.hidden = true; document.body.append(t); }, undo ? 6000 : Math.max(3500, text.length * 90));
 }
 const press = b => $$("button", b.parentNode).forEach(x => x.setAttribute("aria-pressed", x === b));
 const field = (id, label, v = "", ph = "") => `<h3>${label}</h3><input class="in" id="${id}" inputmode="decimal" value="${v}" placeholder="${ph}" aria-label="${label}">`;
@@ -185,11 +185,12 @@ act.goal = id => { const g = S.goals.find(x => x.id === id);
 /* ---------- Bank ---------- */
 const MSG = { NOT_SET_UP: "The bank connection isn’t set up in Vercel yet.", WRONG_PASSCODE: "That passcode isn’t right.", BAD_KEY: "The private key in Vercel isn’t complete. Paste the whole file, including the BEGIN and END lines.", UNAUTHORIZED_ACCESS: "Enable Banking doesn’t accept the app ID or key. Check both in Vercel.", REDIRECT_URI_NOT_ALLOWED: "The return address isn’t registered in Enable Banking. Add the address shown in Settings.", BANK_NOT_FOUND: "Enable Banking doesn’t list this bank.", ASPSP_RATE_LIMIT_EXCEEDED: "Your bank limits how often data can be fetched. Try again in a few hours.", ASPSP_ERROR: "Your bank has a problem right now. Try again later.", ASPSP_TIMEOUT: "Your bank took too long to answer. Try again.", UNREACHABLE: "Enable Banking can’t be reached. Try again later.", OFFLINE: "No internet connection.", BAD_TOKEN: "That code isn’t valid.", NO_ACCOUNTS_ADDED: "Link your account in Enable Banking first." };
 const ENDED = ["EXPIRED_SESSION", "CLOSED_SESSION", "REVOKED_SESSION", "SESSION_DOES_NOT_EXIST", "WRONG_SESSION_STATUS", "BAD_TOKEN"];
-const say = e => MSG[e.code] || `Something went wrong (${e.code || "unknown"}). Try again.`;
+const STEP = { start: "starting the connection", accounts: "reading the code", balance: "fetching your balance", transactions: "fetching your transactions", disconnect: "disconnecting" };
+const say = e => MSG[e.code] || `Something went wrong${STEP[e.step] ? " while " + STEP[e.step] : ""}. ${e.message || e.code || "Try again."}`;
 async function api(action, o = {}, pass = S.pass) {
   let r, d; try { r = await fetch("/api/bank", { method: "POST", headers: { "content-type": "application/json", "x-passcode": encodeURIComponent(pass) }, body: JSON.stringify({ action, ...o }) }); } catch (e) { throw { code: "OFFLINE" }; }
   try { d = await r.json(); } catch (e) { throw { code: r.status === 404 || r.status === 405 || r.status === 501 ? "NOT_SET_UP" : "SERVER_ERROR" }; }
-  if (!r.ok) throw { code: d.error, missing: d.missing }; return d;
+  if (!r.ok) throw { code: d.error, missing: d.missing, message: d.message, step: action }; return d;
 }
 act.connect = () => {
   sheet("Connect your bank", `<form id="cf"><ol class="steps"><li>Enter the passcode you chose in Vercel.</li><li>Approve read access in your bank’s app.</li><li>Copy the code you get and paste it in Purse.</li></ol><h3>Passcode</h3><input class="in" id="cp" type="password" autocomplete="current-password" value="${esc(S.pass)}" required aria-label="Passcode"><p id="ce" class="small" role="alert" style="color:var(--bad);margin:8px 4px 0"></p><div class="btns"><button class="btn main" id="cb">Go to bank</button><button type="button" class="btn" data-a="address">Set up for the first time</button></div></form>`);
@@ -211,9 +212,9 @@ function inbox() { try { const o = JSON.parse(localStorage.getItem(INBOX)); if (
 act.sync = async quiet => {
   if (syncing || !S.token) return; syncing = true; if (tab === "over") redraw(); let n = 0; const token = S.token;
   try {
-    for (let i = 0; i < S.accounts.length; i++) { const a = S.accounts[i], from = a.from ? plus(a.from, -14) : null, l = []; let next = null, g = 0;
+    for (let i = 0; i < S.accounts.length; i++) { const a = S.accounts[i], from = a.from ? plus(a.from, -14) : null, l = []; let next = null, g = 0, ask = from;
       const b = await api("balance", { token, index: i });
-      do { const r = await api("transactions", { token, index: i, from, next }); l.push(...r.tx); next = r.next; } while (next && ++g < 60);
+      do { const r = await api("transactions", { token, index: i, from: ask, next }); l.push(...r.tx); next = r.next; ask = r.used; } while (next && ++g < 60);
       if (S.token !== token) return; n += merge(a.id, l, from); if (b.balance !== null) a.bal = b.balance; a.from = today(); save(); }
     S.synced = Date.now(); save(); if (quiet !== true) toast(n ? cnt(n, "new transaction", "new transactions") : "Up to date");
   } catch (x) { if (S.token === token && ENDED.includes(x.code)) { S.token = ""; save(); } if (quiet !== true || x.code !== "OFFLINE") toast(ENDED.includes(x.code) ? "Your bank connection has ended. Renew it to update." : say(x)); }

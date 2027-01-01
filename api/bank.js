@@ -32,7 +32,7 @@ async function eb(e, method, path, { body, psu } = {}) {
   try { r = await fetch(API + path, { method, headers: { authorization: "Bearer " + jwt(e), ...(body && { "content-type": "application/json" }), ...psu }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(50000) }); }
   catch (x) { if (x instanceof Fail) throw x; throw new Fail("UNREACHABLE", 502); }
   const d = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Fail(d.error || (r.status === 401 ? "UNAUTHORIZED_ACCESS" : "BANK_ERROR"), r.status === 401 ? 502 : r.status, d.message);
+  if (!r.ok) throw new Fail(d.error || (r.status === 401 ? "UNAUTHORIZED_ACCESS" : "BANK_ERROR"), r.status === 401 ? 502 : r.status, `HTTP ${r.status}${typeof d.message === "string" ? ": " + d.message : d.detail ? ": " + JSON.stringify(d.detail) : ""}`.slice(0, 300));
   return d;
 }
 
@@ -89,8 +89,12 @@ const actions = {
     const a = pick(b, e), q = new URLSearchParams();
     if (b.from) { if (!/^\d{4}-\d\d-\d\d$/.test(b.from)) throw new Fail("WRONG_REQUEST_PARAMETERS"); q.set("date_from", b.from); } else q.set("strategy", "longest");
     if (b.next) q.set("continuation_key", String(b.next));
-    const r = await call(e, req, `/accounts/${encodeURIComponent(a.u)}/transactions?${q}`);
-    return { next: r.continuation_key || null, tx: (r.transactions || []).filter(t => !["RJCT", "CNCL", "SCHD"].includes(t.status)).map(slim).filter(t => t.d && t.c === a.c) };
+    const path = `/accounts/${encodeURIComponent(a.u)}/transactions?`; let r, used = b.from || null;
+    try { r = await call(e, req, path + q); }
+    catch (x) { /* de bank geeft de hele geschiedenis niet: dan de laatste 89 dagen */
+      if (b.from || b.next || !["ASPSP_ERROR", "ASPSP_TIMEOUT", "WRONG_TRANSACTIONS_PERIOD", "WRONG_REQUEST_PARAMETERS", "BANK_ERROR"].includes(x.code)) throw x;
+      used = new Date(Date.now() - 89 * 864e5).toISOString().slice(0, 10); r = await call(e, req, path + "date_from=" + used); }
+    return { used, next: r.continuation_key || null, tx: (r.transactions || []).filter(t => !["RJCT", "CNCL", "SCHD"].includes(t.status)).map(slim).filter(t => t.d && t.c === a.c) };
   },
 
   async disconnect(b, e) { const s = open(b.token, e, "token"); try { await eb(e, "DELETE", `/sessions/${encodeURIComponent(s.s)}`); } catch (x) { if (!/SESSION/.test(x.code)) throw x; } return { ok: true }; }

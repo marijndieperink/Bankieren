@@ -8,7 +8,7 @@
     if (!q.get("code")) return say("Nothing to do here", "Open Purse from your home screen.");
     try {
       const r = await fetch("/api/bank", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "finish", code: q.get("code"), state: q.get("state") }) }), d = await r.json();
-      if (!r.ok) return say("Not connected", { BAD_STATE: "This link has expired. Start again from Purse.", NO_ACCOUNTS_ADDED: "Your account isn’t linked in Enable Banking yet. Link it there first, then try again.", EXPIRED_AUTHORIZATION_CODE: "That took too long. Start again from Purse." }[d.error] || `Something went wrong (${d.error || r.status}). Go back to Purse and try again.`);
+      if (!r.ok) return say("Not connected", { BAD_STATE: "This link has expired. Start again from Purse.", NO_ACCOUNTS_ADDED: "Your account isn’t linked in Enable Banking yet. Link it there first, then try again.", EXPIRED_AUTHORIZATION_CODE: "That took too long. Start again from Purse." }[d.error] || `Something went wrong while finishing the connection. ${d.message || d.error || "HTTP " + r.status}`);
       token = d.token; try { sessionStorage.setItem("purse-token", token); } catch (e) {}
     } catch (e) { return say("Not connected", "No internet connection. Reload this page to try again."); }
   }
