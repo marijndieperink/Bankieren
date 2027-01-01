@@ -3,7 +3,12 @@
 import crypto from "node:crypto";
 
 const API = process.env.EB_API_URL || "https://api.enablebanking.com";
-const env = () => ({ app: (process.env.EB_APP_ID || "").trim(), key: (process.env.EB_PRIVATE_KEY || "").replace(/\\n/g, "\n").trim(), pass: (process.env.APP_PASSCODE || "").trim() });
+/* Maakt van elke geplakte vorm weer een geldige sleutel, ook als regeleinden of de BEGIN- en END-regel ontbreken */
+function pem(s) {
+  const rsa = /BEGIN RSA PRIVATE KEY/.test(s), b = s.replace(/\\[rn]/g, "").replace(/-----[^-]*-----/g, "").replace(/[^A-Za-z0-9+/=]/g, ""), n = rsa ? "RSA PRIVATE KEY" : "PRIVATE KEY";
+  return b ? `-----BEGIN ${n}-----\n${b.match(/.{1,64}/g).join("\n")}\n-----END ${n}-----` : "";
+}
+const env = () => ({ app: (process.env.EB_APP_ID || "").trim(), key: pem(process.env.EB_PRIVATE_KEY || ""), pass: (process.env.APP_PASSCODE || "").trim() });
 const BANK = (process.env.BANK_NAME || "ING").trim(), COUNTRY = (process.env.BANK_COUNTRY || "NL").trim();
 
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
