@@ -8,7 +8,7 @@ function pem(s) {
   const rsa = /BEGIN RSA PRIVATE KEY/.test(s), b = s.replace(/\\[rn]/g, "").replace(/-----[^-]*-----/g, "").replace(/[^A-Za-z0-9+/=]/g, ""), n = rsa ? "RSA PRIVATE KEY" : "PRIVATE KEY";
   return b ? `-----BEGIN ${n}-----\n${b.match(/.{1,64}/g).join("\n")}\n-----END ${n}-----` : "";
 }
-const env = () => ({ app: (process.env.EB_APP_ID || "").trim(), key: pem(process.env.EB_PRIVATE_KEY || ""), pass: (process.env.APP_PASSCODE || "").trim() });
+const env = () => ({ app: (/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/i.exec(process.env.EB_APP_ID || "") || [(process.env.EB_APP_ID || "").trim()])[0], key: pem(process.env.EB_PRIVATE_KEY || ""), pass: (process.env.APP_PASSCODE || "").trim() });
 const BANK = (process.env.BANK_NAME || "ING").trim(), COUNTRY = (process.env.BANK_COUNTRY || "NL").trim();
 
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
@@ -32,7 +32,7 @@ async function eb(e, method, path, { body, psu } = {}) {
   try { r = await fetch(API + path, { method, headers: { authorization: "Bearer " + jwt(e), ...(body && { "content-type": "application/json" }), ...psu }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(50000) }); }
   catch (x) { if (x instanceof Fail) throw x; throw new Fail("UNREACHABLE", 502); }
   const d = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Fail(d.error || (r.status === 401 ? "UNAUTHORIZED_ACCESS" : "BANK_ERROR"), r.status === 401 ? 502 : r.status, `HTTP ${r.status}${typeof d.message === "string" ? ": " + d.message : d.detail ? ": " + JSON.stringify(d.detail) : ""}`.slice(0, 300));
+  if (!r.ok) throw new Fail(d.error || (r.status === 401 ? "UNAUTHORIZED_ACCESS" : "BANK_ERROR"), r.status === 401 ? 502 : r.status, `HTTP ${r.status}${typeof d.message === "string" ? ": " + d.message : d.detail ? ": " + JSON.stringify(d.detail) : ""}${/application/i.test(d.message || "") ? ` (app ID in Vercel: ${e.app.slice(0, 8)}…, ${e.app.length} characters)` : ""}`.slice(0, 300));
   return d;
 }
 
