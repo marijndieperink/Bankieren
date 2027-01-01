@@ -139,6 +139,45 @@ function merge(acc, list, from) {
   S.tx = S.tx.filter(t => t.acc !== acc || (from && t.d < from && !got.has(t.id))).concat([...got.values()]); cache = {}; return fresh;
 }
 
+/* ---------- Bestand van ING inlezen ---------- */
+function parseCsv(s) {
+  s = s.replace(/^\ufeff/, ""); const head = s.slice(0, (s + "\n").indexOf("\n")), sep = [";", ",", "\t"].sort((a, b) => head.split(b).length - head.split(a).length)[0];
+  const rows = []; let r = [], f = "", quoted = false;
+  for (let i = 0; i < s.length; i++) { const c = s[i];
+    if (quoted) { if (c !== '"') f += c; else if (s[i + 1] === '"') { f += c; i++; } else quoted = false; }
+    else if (c === '"') quoted = true; else if (c === sep) { r.push(f); f = ""; } else if (c === "\n") { r.push(f); rows.push(r); r = []; f = ""; } else if (c !== "\r") f += c; }
+  if (f || r.length) { r.push(f); rows.push(r); } return rows.filter(x => x.some(y => y.trim()));
+}
+function csvDate(s) { s = s.trim(); let m = /^(\d{4})-?(\d\d)-?(\d\d)$/.exec(s), d = m && [m[1], m[2], m[3]]; if (!d && (m = /^(\d\d)[-/](\d\d)[-/](\d{4})$/.exec(s))) d = [m[3], m[2], m[1]]; if (!d) return null; const k = d.join("-"); return dk(pd(k)) === k ? k : null; }
+/* Geeft per rekening de transacties terug, of gooit een foutcode */
+function readIng(text) {
+  const rows = parseCsv(text), h = (rows.shift() || []).map(x => x.trim().toLowerCase()), col = (...n) => h.findIndex(x => n.some(y => x === y || x.startsWith(y + " (")));
+  const C = { d: col("datum", "date"), n: col("naam / omschrijving", "name / description", "omschrijving", "description"), r: col("rekening", "account"), i: col("tegenrekening", "counterparty"), s: col("af bij", "debit/credit"), a: col("bedrag", "amount"), k: col("mutatiesoort", "transaction type"), t: col("mededelingen", "notifications"), b: col("saldo na mutatie", "resulting balance"), rn: col("rekening naam", "account name") };
+  if ([C.d, C.n, C.s, C.a].some(x => x < 0)) throw { code: "NOT_ING" };
+  const out = {}; let bad = 0; const g = (r, c) => c < 0 ? "" : (r[c] || "").trim();
+  for (const r of rows) {
+    const d = csvDate(g(r, C.d)), v = toCents(g(r, C.a)), side = g(r, C.s).toLowerCase(); if (!d || v === null || !/^(af|bij|debit|credit)$/.test(side)) { bad++; continue; }
+    const acc = g(r, C.r).replace(/\s/g, "") || "ING", o = out[acc] ||= { acc, name: g(r, C.rn), saving: C.rn >= 0, tx: [] }, kind = g(r, C.k), b = g(r, C.b), t = g(r, C.t).replace(/\s+/g, " ");
+    o.tx.push({ d, a: (side === "af" || side === "debit" ? -1 : 1) * Math.abs(v), n: g(r, C.n).replace(/\s+/g, " "), t: (/geldautomaat|cash machine/i.test(kind) ? "Geldautomaat " : "") + t, i: g(r, C.i), b: b ? toCents(b) : null });
+  }
+  const list = Object.values(out); if (!list.length) throw { code: rows.length ? "NOT_ING" : "EMPTY" };
+  return { list, bad };
+}
+/* Voegt alleen toe wat er nog niet is. Het saldo na de transactie maakt elke regel uniek, ook bij twee gelijke aankopen */
+function addFile(f) {
+  let n = 0, same = 0;
+  for (const o of f.list) {
+    const id = "csv" + hash(o.acc), last4 = o.acc.slice(-4), up = o.tx.every((t, i) => !i || t.d <= o.tx[i - 1].d), down = o.tx.every((t, i) => !i || t.d >= o.tx[i - 1].d);
+    /* Nieuwste regel: bij één dag wijst het saldo de volgorde aan */
+    let first = up; if (up && down && o.tx.length > 1 && o.tx[0].b !== null) first = o.tx[0].b - o.tx[0].a === o.tx[1].b;
+    const top = first ? o.tx[0] : o.tx[o.tx.length - 1], newest = o.tx.reduce((m, t) => t.d > m ? t.d : m, ""), have = new Set(S.tx.map(t => t.id)), seen = {};
+    for (const t of o.tx) { const k = t.b !== null ? [id, t.d, t.a, "b", t.b].join("|") : [id, t.d, t.a, t.n, t.t].join("|"); seen[k] = (seen[k] || 0) + 1; const x = id + "|" + hash(k) + "-" + seen[k]; if (have.has(x)) { same++; continue; } S.tx.push({ id: x, acc: id, d: t.d, a: t.a, n: t.n, t: t.t.slice(0, 400), i: t.i }); n++; }
+    let a = S.accounts.find(x => x.id === id); if (!a) S.accounts.push(a = { id, csv: true, name: o.name || (o.saving ? "Savings account" : "Current account"), last4, bal: 0, cur: "EUR", saving: o.saving, at: "" });
+    if (newest >= (a.at || "")) { a.at = newest; if (top.b !== null && top.d === newest) a.bal = top.b; else a.ask = true; }
+  }
+  cache = {}; return { n, same };
+}
+
 /* ---------- Voorbeeldgegevens ---------- */
 function demo() {
   const s = fresh(); s.demo = true; s.day = 25; s.dayAsked = true; s.theme = S.theme; s.synced = Date.now(); s.accounts = [{ id: "demo", name: "Current account", last4: "0123", bal: 0, cur: "EUR" }, { id: "demo2", name: "Savings account", last4: "0456", bal: 284000, cur: "EUR", saving: true }];
