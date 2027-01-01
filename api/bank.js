@@ -56,7 +56,7 @@ const actions = {
     if (!bank) throw new Fail("BANK_NOT_FOUND", 404);
     const secs = Math.min(bank.maximum_consent_validity || 90 * 86400, 180 * 86400) - 600;
     const until = new Date(Date.now() + secs * 1000).toISOString();
-    const r = await eb(e, "POST", "/auth", { body: { access: { valid_until: until, balances: true, transactions: true }, aspsp: { name: bank.name, country: bank.country }, state: seal({ k: "state", t: Date.now() }, e), redirect_url: origin(req) + "/callback.html", psu_type: "personal" } });
+    const r = await eb(e, "POST", "/auth", { body: { access: { valid_until: until, balances: true, transactions: true }, aspsp: { name: bank.name, country: bank.country }, state: seal({ k: "state", t: Date.now() }, e), redirect_url: origin(req) + "/", psu_type: "personal" } });
     return { url: r.url };
   },
 
