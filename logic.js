@@ -117,8 +117,20 @@ const billIds = () => memo("billIds", () => new Set(bills().flatMap(b => b.ids))
 const everyday = l => spend(l).filter(t => !billIds().has(t.id));
 const upcoming = to => bills().filter(b => b.next <= to);
 
-const salary = () => memo("salary", () => recurring(1).sort((a, b) => b.a - a.a)[0] || null);
-function income() { if (S.income) return S.income; const s = salary(); if (s) return s.a; const p = period(-1); return inRange(p.from, p.to).filter(t => catOf(t) === "in").reduce((a, t) => a + t.a, 0); }
+/* Salaris: komt maandelijks van dezelfde betaler, maar het bedrag mag wisselen (uurloon). Toeslagen en rente tellen niet als salaris */
+const BENEFIT = /belastingdienst|toeslag|\brente\b|\bduo\b|gemeente|\bsvb\b/i;
+const salary = () => memo("salary", () => {
+  const m = {}; [...all()].reverse().forEach(t => { const n = rawName(t); if (!t.p && t.a >= 10000 && catOf(t) === "in" && !BENEFIT.test(n + " " + t.t)) (m[mkey(n)] ||= []).push(t); });
+  let best = null;
+  for (const l of Object.values(m)) {
+    const pay = l.filter(t => /salaris|\bloon\b|salary|payroll/i.test(t.t)), x = pay.length >= 2 ? pay : l, z = x[x.length - 1]; let ok = 0; for (let i = 1; i < x.length; i++) { const g = between(x[i - 1].d, x[i].d); if (g >= 20 && g <= 40) ok++; }
+    if (!ok || ok < (x.length - 1) / 2 || between(z.d, today()) > 45) continue;
+    const s = x.slice(-3), a = Math.round(s.reduce((p, t) => p + t.a, 0) / s.length), score = a * (pay.length >= 2 ? 10 : 1); if (!best || score > best.score) best = { name: nameOf(z), key: mkey(rawName(z)), a, last: z.d, score };
+  }
+  return best;
+});
+/* Gemiddeld salaris plus vaste toeslagen */
+function income() { if (S.income) return S.income; const s = salary(), r = recurring(1).filter(b => !s || b.key.split("|")[0] !== s.key).reduce((a, b) => a + perMonth(b), 0); if (s) return s.a + r; const p = period(-1), l = inRange(p.from, p.to).filter(t => catOf(t) === "in").reduce((a, t) => a + t.a, 0); return Math.max(l, r); }
 const spendable = () => S.accounts.filter(a => !a.saving);
 const have = () => spendable().reduce((a, x) => a + (x.bal || 0), 0);
 /* Saldo per dag, teruggerekend vanaf het saldo van nu */
